@@ -33,7 +33,10 @@ jobs:
           BOOK_RECIPIENT: ${{ secrets.BOOK_RECIPIENT }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RESEND_FROM: ${{ secrets.RESEND_FROM }}
-        run: python main.py
+        # StoryGraph's Cloudflare rejects every curl_cffi profile from the runner
+        # (2026-12-06 sweep). Drop the flag once the probe step below reports
+        # "StoryGraph pipeline" OK again.
+        run: python main.py --skip-storygraph
 
       - name: Commit shortlist, database, and catalog to repo
         run: |
