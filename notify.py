@@ -442,6 +442,30 @@ function filterGenre() {{
     logger.info("Wrote catalog to %s (%d books)", docs_dir, len(records))
 
 
+def _resend_error_hint(response: requests.Response) -> str:
+    """Describe a Resend rejection in fixed wording.
+
+    Actions logs are public and Resend's message can quote the account's email
+    address, so the raw message must never be logged.
+    """
+    try:
+        message = str(response.json().get("message", "")).lower()
+    except (ValueError, AttributeError):
+        message = ""
+    for needle, hint in (
+        ("testing emails", "the resend.dev sender can only email the Resend account's own "
+                           "address; fix BOOK_RECIPIENT or send from a verified domain"),
+        ("not verified", "the RESEND_FROM domain is not verified in this Resend account"),
+        ("api key", "RESEND_API_KEY is invalid, inactive, or restricted"),
+        ("`from`", "RESEND_FROM is not a valid sender address"),
+        ("`to`", "BOOK_RECIPIENT is not a valid address"),
+        ("quota", "the Resend sending quota is used up"),
+    ):
+        if needle in message:
+            return hint
+    return "unrecognized reason; open the request at resend.com/logs"
+
+
 def _send_resend(recipient: str, subject: str, text: str, html_body: str | None = None) -> bool:
     """Return True only when Resend acknowledges the request with a message ID."""
     key = os.getenv("RESEND_API_KEY", "").strip()
@@ -463,7 +487,8 @@ def _send_resend(recipient: str, subject: str, text: str, html_body: str | None 
             json=payload, timeout=30, allow_redirects=False,
         )
         if not 200 <= response.status_code < 300:
-            logger.error("Resend rejected email (HTTP %d). Check Resend logs.", response.status_code)
+            logger.error("Resend rejected email (HTTP %d): %s.",
+                         response.status_code, _resend_error_hint(response))
             return False
         result = response.json()
     except (requests.RequestException, ValueError) as exc:
