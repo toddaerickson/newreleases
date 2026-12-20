@@ -396,11 +396,18 @@ def run(
         if needs_detail:
             logger.info("Fetching detail pages for %d passing books (genres/pub date)...", len(needs_detail))
             for book in needs_detail:
+                # title/author/isbn13 form the DB key, and the detail page rewrites
+                # them ("Solace" -> "Solace (Solace, #2)"). Keep the listing-page
+                # values, or the write-back and genre exclusion hit a second row
+                # and leave the first one shown.
+                identity = (book.title, book.author, book.isbn13)
                 try:
                     enrich_book(book, force=True)
                 except Exception as e:
                     logger.error("Detail enrichment crashed for %r: %s", book.title, e)
                     continue
+                finally:
+                    book.title, book.author, book.isbn13 = identity
                 # Write genres/pub_date/description back to DB — enrichment updates
                 # the in-memory Book object but the DB row was logged before this pass.
                 log_book(

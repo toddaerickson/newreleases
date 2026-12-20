@@ -384,3 +384,32 @@ def test_no_email_when_quiet_and_all_sources_healthy(pipeline, monkeypatch):
     ]
     main.run(recipient="nobody@example.com", skip_storygraph=True)
     assert sent == []
+
+
+def test_detail_page_identity_changes_do_not_duplicate_rows(pipeline, tmp_path, monkeypatch):
+    # Regression: the detail page adds the series to the title (and an ISBN), which
+    # changed the DB key. The excluded book's first row then stayed passed_filter=1
+    # and reached the catalog and monthly digest.
+    from db import get_conn
+
+    genres = {"Keeper": ["Literary Fiction"], "Love Story": ["Romance"]}
+
+    def detail(book, force=False):
+        if force:
+            book.genre_tags = genres[book.title]
+            book.title += " (Series, #2)"
+            book.isbn13 = f"isbn-{book.goodreads_id}"
+        return book
+
+    monkeypatch.setattr(main, "enrich_book", detail)
+    pipeline["goodreads"] = [
+        Book(title=title, author="A", rating=4.5, rating_count=900, goodreads_id=str(i),
+             goodreads_url=f"https://goodreads.example/{i}")
+        for i, title in enumerate(genres)
+    ]
+    assert run_pipeline(skip_storygraph=True) == 0
+
+    conn = get_conn(tmp_path / "test.db")
+    rows = conn.execute("SELECT title, passed_filter FROM seen_books ORDER BY title").fetchall()
+    conn.close()
+    assert [tuple(r) for r in rows] == [("Keeper", 1), ("Love Story", 0)]
