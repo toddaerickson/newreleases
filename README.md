@@ -15,10 +15,8 @@ python main.py --skip-email --recipient you@example.com
 
 # 3. Run with email delivery
 export BOOK_RECIPIENT='you@example.com'
-export SMTP_HOST=smtp.gmail.com
-export SMTP_PORT=587
-export SMTP_USER=sender@gmail.com
-export SMTP_PASS='your-gmail-app-password'
+export RESEND_API_KEY="your-resend-api-key"
+export RESEND_FROM="books@example.com"
 python main.py
 ```
 
@@ -98,7 +96,7 @@ silently suppress nearly all of them.
 ### Prerequisites
 
 - Python 3.12+
-- A Gmail / Google Workspace account with an [App Password](https://myaccount.google.com/apppasswords) (requires 2-Step Verification)
+- A Resend sending API key and a sender address on a verified domain for email delivery
 
 ### Local
 
@@ -114,13 +112,11 @@ Add these **repository secrets** (Settings > Secrets and variables > Actions > N
 
 | Secret | Value | Example |
 |--------|-------|---------|
-| `BOOK_RECIPIENT` | Email address to receive the digest | `'user@example.com'` (wrap in single quotes if `@` causes issues) |
-| `SMTP_HOST` | SMTP server hostname | `smtp.gmail.com` |
-| `SMTP_PORT` | SMTP port | `587` |
-| `SMTP_USER` | Sending email address | `sender@gmail.com` |
-| `SMTP_PASS` | App Password (16-char, from Google) | `abcd efgh ijkl mnop` |
+| `BOOK_RECIPIENT` | Recipient address without quotes | `user@example.com` |
+| `RESEND_API_KEY` | Resend API key with sending permission | Store only in secrets |
+| `RESEND_FROM` | Address on a domain verified in Resend | `books@example.com` |
 
-The weekly workflow runs automatically every **Sunday at 6 PM Central** (23:00 UTC). Shortlist markdown files and the SQLite database are committed back to the repo.
+The weekly workflow runs automatically every **Sunday at 5 PM CST or 6 PM CDT** (23:00 UTC). Shortlist markdown files and the SQLite database are committed back to the repo.
 
 A **monthly digest** workflow runs on the **1st of each month at 10 AM Central** (15:00 UTC), emailing a summary of all books that passed the filter in the previous 30 days.
 
@@ -131,10 +127,8 @@ A **monthly digest** workflow runs on the **1st of each month at 10 AM Central**
 ```bash
 # Full run with email
 export BOOK_RECIPIENT='you@example.com'
-export SMTP_HOST=smtp.gmail.com
-export SMTP_PORT=587
-export SMTP_USER=sender@gmail.com
-export SMTP_PASS='your-app-password'
+export RESEND_API_KEY="your-resend-api-key"
+export RESEND_FROM="books@example.com"
 python main.py
 
 # Markdown only, no email
@@ -236,7 +230,7 @@ newreleases/
 
 **`awards.py`** — Award-winner scan, ~40 prizes in two requests per source-year. Parses `sfadb.com/<year>_Results` (book-length winners are wrapped in `<b>`, which distinguishes them from short fiction and person awards) and Wikipedia's `<year> in literature` awards table via the API's rendered HTML. `AWARD_ALLOWLIST` decides which prizes count, `CATEGORY_SKIP` drops short fiction, screenplays, art books, and the genre exclusions. Rating lookups go through `choose_match`, which rejects phantom zero-rating editions and study-guide impostors rather than showing the wrong book's rating.
 
-**`notify.py`** — Writes markdown shortlists to `shortlists/shortlist_YYYY-MM-DD.md`. Sends plaintext email via SMTP with STARTTLS (port 587, SSL context enforced). Includes proper `Date` and `Message-ID` headers. Validates recipients against header injection. Rejects port 465 (requires SMTP_SSL, not supported). SMTP config comes entirely from environment variables. Specific exception handling for auth failures vs. network errors vs. SMTP protocol errors. Also provides `send_digest_email()` for the monthly digest.
+**`notify.py`** writes Markdown shortlists and sends weekly HTML and plain text or monthly plain text through the Resend API. A successful response includes a message ID. Check delivery in the Resend dashboard.
 
 **`main.py`** — Orchestrates the pipeline: fetch, dedup, enrich, filter, genre exclusion, cross-source reconciliation, award scan, output. All configuration via CLI args or env vars — no hardcoded values. Connection cleanup guaranteed via try/finally. See "Source outage reporting" below for how a dead source is surfaced.
 
@@ -370,7 +364,7 @@ the silence the warning exists to break.
 - [requests](https://pypi.org/project/requests/) >=2.31, <3 — HTTP client (with urllib3 retry support)
 - [beautifulsoup4](https://pypi.org/project/beautifulsoup4/) >=4.12, <5 — HTML parsing
 - [lxml](https://pypi.org/project/lxml/) >=5.0, <6.1 — Fast HTML parser backend for BeautifulSoup
-- Python stdlib: `sqlite3`, `smtplib`, `ssl`, `argparse`, `logging`
+- Python stdlib: `sqlite3`, `argparse`, `logging`
 
 ## Known limitations
 

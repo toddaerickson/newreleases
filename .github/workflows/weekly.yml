@@ -3,7 +3,7 @@ name: Weekly Book Filter
 on:
   schedule:
     # Every Sunday at 23:00 UTC (6 PM CDT / 5 PM CST — drifts by 1h with DST)
-    - cron: "0 23 * * 0"
+    - cron: "0 23 * * SUN"
   workflow_dispatch: # Allow manual runs
 
 concurrency:
@@ -31,10 +31,8 @@ jobs:
       - name: Run book filter
         env:
           BOOK_RECIPIENT: ${{ secrets.BOOK_RECIPIENT }}
-          SMTP_HOST: ${{ secrets.SMTP_HOST }}
-          SMTP_PORT: ${{ secrets.SMTP_PORT }}
-          SMTP_USER: ${{ secrets.SMTP_USER }}
-          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_FROM: ${{ secrets.RESEND_FROM }}
         run: python main.py
 
       - name: Commit shortlist, database, and catalog to repo

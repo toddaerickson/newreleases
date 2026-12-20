@@ -1,7 +1,6 @@
 """Output assembly: shortlist sections, catalog links, and cross-source collapse.
 
-No SMTP here — send_email's network half is untestable without a server, but the
-kwarg surface it exposes to main.py is exactly what broke, so that is covered.
+Resend calls are mocked to test both formats without sending real messages.
 """
 
 import inspect
@@ -250,3 +249,40 @@ class TestSendEmailSignature:
         for name in ("storygraph_books", "google_books", "award_winners",
                      "award_notes", "down_sources"):
             assert name in params, name
+
+
+def test_resend_delivery(monkeypatch):
+    from unittest.mock import Mock
+
+    import requests
+
+    from notify import send_digest_email, send_email
+
+    monkeypatch.setenv("RESEND_API_KEY", "test-key")
+    monkeypatch.setenv("RESEND_FROM", "books@example.org")
+    post = Mock()
+    monkeypatch.setattr("notify.requests.post", post)
+    post.return_value.status_code = 200
+    post.return_value.json.return_value = {"id": "message-id"}
+    recipient = "reader@example.org"
+    assert send_email([], recipient)
+    args, kwargs = post.call_args
+    assert args == ("https://api.resend.com/emails",)
+    assert kwargs["headers"]["Authorization"] == "Bearer test-key"
+    data = kwargs["json"]
+    assert data["from"] == "books@example.org" and data["to"] == [recipient]
+    assert data["html"] and data["text"] and data["subject"]
+    assert send_digest_email([], recipient, "December 2026")
+    assert "html" not in post.call_args.kwargs["json"]
+    assert "December 2026" in post.call_args.kwargs["json"]["text"]
+    post.return_value.json.return_value = {}
+    assert not send_email([], recipient)
+    post.return_value.status_code = 403
+    assert not send_digest_email([], recipient, "December 2026")
+    post.side_effect = requests.Timeout()
+    assert not send_email([], recipient)
+    post.reset_mock()
+    assert not send_email([], recipient + "\nBcc: other@example.org")
+    monkeypatch.delenv("RESEND_API_KEY")
+    assert not send_email([], recipient)
+    post.assert_not_called()

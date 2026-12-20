@@ -67,7 +67,8 @@ def run(days: int = 30, recipient: str | None = None, skip_email: bool = False) 
         if send_digest_email(books, recipient, month_label):
             logger.info("Digest email sent successfully (%d books).", len(books))
         else:
-            logger.warning("Digest email delivery failed — check SMTP config.")
+            logger.error("Digest email delivery failed — check Resend configuration.")
+            sys.exit(1)
 
     finally:
         conn.close()

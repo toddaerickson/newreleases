@@ -4,13 +4,10 @@ import html
 import json
 import logging
 import os
-import smtplib
-import ssl
 from datetime import date
-from email.mime.multipart import MIMEMultipart
-from email.mime.text import MIMEText
-from email.utils import formatdate, make_msgid
 from pathlib import Path
+
+import requests
 
 from filters import (
     GOODREADS_MIN_RATING, GOODREADS_MIN_COUNT,
@@ -445,6 +442,40 @@ function filterGenre() {{
     logger.info("Wrote catalog to %s (%d books)", docs_dir, len(records))
 
 
+def _send_resend(recipient: str, subject: str, text: str, html_body: str | None = None) -> bool:
+    """Return True only when Resend acknowledges the request with a message ID."""
+    key = os.getenv("RESEND_API_KEY", "").strip()
+    sender = os.getenv("RESEND_FROM", "").strip()
+    if not key or not sender:
+        logger.error("Email requires RESEND_API_KEY and RESEND_FROM.")
+        return False
+    if not recipient.strip() or any(c in recipient + sender for c in "\r\n"):
+        logger.error("Invalid sender or recipient.")
+        return False
+
+    payload = {"from": sender, "to": [recipient.strip()], "subject": subject, "text": text}
+    if html_body is not None:
+        payload["html"] = html_body
+    try:
+        response = requests.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {key}"},
+            json=payload, timeout=30, allow_redirects=False,
+        )
+        if not 200 <= response.status_code < 300:
+            logger.error("Resend rejected email (HTTP %d). Check Resend logs.", response.status_code)
+            return False
+        result = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.error("Resend request failed (%s).", type(exc).__name__)
+        return False
+    if not isinstance(result, dict) or not result.get("id"):
+        logger.error("Resend returned no message ID.")
+        return False
+    logger.info("Resend accepted email (ID %s).", result["id"])
+    return True
+
+
 def send_email(
     books: list[Book],
     recipient: str,
@@ -466,8 +497,6 @@ def send_email(
     are called out in bold red on the first line, since the alternative is a feed
     that looks merely quiet while half of it is dead.
 
-    Uses Gmail SMTP with TLS (port 587). Requires a Gmail App Password
-    (not a regular password) — 2FA must be enabled on the Google account.
     """
     run_date = run_date or date.today()
     storygraph_books = storygraph_books or []
@@ -475,33 +504,6 @@ def send_email(
     award_winners = award_winners or []
     award_notes = award_notes or []
     down_sources = down_sources or []
-
-    smtp_host = os.environ.get("SMTP_HOST", "")
-    smtp_user = os.environ.get("SMTP_USER", "")
-    smtp_pass = os.environ.get("SMTP_PASS", "")
-
-    if not all([smtp_host, smtp_user, smtp_pass]):
-        logger.warning("SMTP not configured — skipping email. Set SMTP_HOST, SMTP_USER, SMTP_PASS.")
-        return False
-
-    try:
-        smtp_port = int(os.environ.get("SMTP_PORT", "587"))
-    except ValueError:
-        logger.error("SMTP_PORT must be an integer; got %r", os.environ.get("SMTP_PORT"))
-        return False
-
-    if smtp_port == 465:
-        logger.warning("SMTP_PORT 465 requires SMTP_SSL, but this code uses STARTTLS. Use port 587.")
-        return False
-
-    # Guard against header injection in recipient
-    if "\r" in recipient or "\n" in recipient:
-        logger.error("Recipient contains newline characters — possible header injection")
-        return False
-
-    # Warn about SPF/DKIM for non-Gmail domains
-    if not smtp_user.endswith("@gmail.com"):
-        logger.info("Sending from non-Gmail address %s — ensure SPF/DKIM are configured on the domain", smtp_user)
 
     count = len(books) + len(storygraph_books) + len(google_books)
     # Don't claim a single "over X" bar: the union mixes Goodreads (>=min_rating)
@@ -653,34 +655,7 @@ def send_email(
 {notes_section}
 </body></html>"""
 
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = subject
-    msg["From"] = smtp_user
-    msg["To"] = recipient
-    msg["Date"] = formatdate(localtime=True)
-    msg["Message-ID"] = make_msgid(domain=smtp_host)
-    msg.attach(MIMEText(plain_body, "plain", "utf-8"))
-    msg.attach(MIMEText(html_body, "html", "utf-8"))
-
-    try:
-        ctx = ssl.create_default_context()
-        with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
-            server.ehlo()
-            server.starttls(context=ctx)
-            server.ehlo()
-            server.login(smtp_user, smtp_pass)
-            server.sendmail(smtp_user, [recipient], msg.as_string())
-        logger.info("Email sent to %s", recipient)
-        return True
-    except smtplib.SMTPAuthenticationError:
-        logger.error("SMTP authentication failed — check SMTP_USER and SMTP_PASS (must be a Gmail App Password).")
-        return False
-    except smtplib.SMTPException:
-        logger.exception("SMTP error sending email to %s", recipient)
-        return False
-    except OSError:
-        logger.exception("Network error sending email to %s", recipient)
-        return False
+    return _send_resend(recipient, subject, plain_body, html_body)
 
 
 def send_digest_email(books: list[Book], recipient: str, month_label: str) -> bool:
@@ -691,31 +666,6 @@ def send_digest_email(books: list[Book], recipient: str, month_label: str) -> bo
         recipient: Email address.
         month_label: Human-readable label, e.g. "April 2026".
     """
-    smtp_host = os.environ.get("SMTP_HOST", "")
-    smtp_user = os.environ.get("SMTP_USER", "")
-    smtp_pass = os.environ.get("SMTP_PASS", "")
-
-    if not all([smtp_host, smtp_user, smtp_pass]):
-        logger.warning("SMTP not configured — skipping email. Set SMTP_HOST, SMTP_USER, SMTP_PASS.")
-        return False
-
-    try:
-        smtp_port = int(os.environ.get("SMTP_PORT", "587"))
-    except ValueError:
-        logger.error("SMTP_PORT must be an integer; got %r", os.environ.get("SMTP_PORT"))
-        return False
-
-    if smtp_port == 465:
-        logger.warning("SMTP_PORT 465 requires SMTP_SSL, but this code uses STARTTLS. Use port 587.")
-        return False
-
-    if "\r" in recipient or "\n" in recipient:
-        logger.error("Recipient contains newline characters — possible header injection")
-        return False
-
-    if not smtp_user.endswith("@gmail.com"):
-        logger.info("Sending from non-Gmail address %s — ensure SPF/DKIM are configured on the domain", smtp_user)
-
     count = len(books)
     subject = f"[Books] Monthly digest: {count} book{'s' if count != 1 else ''} — {month_label}"
 
@@ -729,29 +679,4 @@ def send_digest_email(books: list[Book], recipient: str, month_label: str) -> bo
 
     body = "\n".join(body_lines)
 
-    msg = MIMEText(body, "plain", "utf-8")
-    msg["Subject"] = subject
-    msg["From"] = smtp_user
-    msg["To"] = recipient
-    msg["Date"] = formatdate(localtime=True)
-    msg["Message-ID"] = make_msgid(domain=smtp_host)
-
-    try:
-        ctx = ssl.create_default_context()
-        with smtplib.SMTP(smtp_host, smtp_port, timeout=30) as server:
-            server.ehlo()
-            server.starttls(context=ctx)
-            server.ehlo()
-            server.login(smtp_user, smtp_pass)
-            server.sendmail(smtp_user, [recipient], msg.as_string())
-        logger.info("Digest email sent to %s", recipient)
-        return True
-    except smtplib.SMTPAuthenticationError:
-        logger.error("SMTP authentication failed — check SMTP_USER and SMTP_PASS (must be a Gmail App Password).")
-        return False
-    except smtplib.SMTPException:
-        logger.exception("SMTP error sending digest email to %s", recipient)
-        return False
-    except OSError:
-        logger.exception("Network error sending digest email to %s", recipient)
-        return False
+    return _send_resend(recipient, subject, body)
