@@ -286,3 +286,26 @@ def test_resend_delivery(monkeypatch):
     monkeypatch.delenv("RESEND_API_KEY")
     assert not send_email([], recipient)
     post.assert_not_called()
+
+
+def test_resend_rejection_explains_without_leaking_addresses(monkeypatch, caplog):
+    from unittest.mock import Mock
+
+    from notify import send_email
+
+    monkeypatch.setenv("RESEND_API_KEY", "test-key")
+    monkeypatch.setenv("RESEND_FROM", "onboarding@resend.dev")
+    post = Mock()
+    monkeypatch.setattr("notify.requests.post", post)
+    post.return_value.status_code = 403
+    for message, expected in (
+        ("You can only send testing emails to your own email address (owner@private.example).",
+         "fix BOOK_RECIPIENT"),
+        ("The private.example domain is not verified.", "not verified"),
+        ("Something new about owner@private.example", "unrecognized reason"),
+    ):
+        caplog.clear()
+        post.return_value.json.return_value = {"message": message}
+        assert not send_email([], "reader@example.org")
+        assert expected in caplog.text
+        assert "private.example" not in caplog.text

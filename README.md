@@ -118,6 +118,8 @@ Add these **repository secrets** (Settings > Secrets and variables > Actions > N
 
 The weekly workflow runs automatically every **Sunday at 5 PM CST or 6 PM CDT** (23:00 UTC). Shortlist markdown files and the SQLite database are committed back to the repo.
 
+To check the email settings without waiting for a full run, use Actions > **Send Test Email** > Run workflow.
+
 A **monthly digest** workflow runs on the **1st of each month at 10 AM Central** (15:00 UTC), emailing a summary of all books that passed the filter in the previous 30 days.
 
 ## Usage
