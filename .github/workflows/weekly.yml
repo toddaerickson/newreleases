@@ -62,3 +62,16 @@ jobs:
         run: python test_connections.py --sweep-on-fail
       # NOTE: Enable GitHub Pages once after merging this PR:
       # Repo Settings → Pages → Source: Deploy from branch → Branch: main, Folder: /docs
+
+  # Opens an issue when a scheduled run fails; the next success closes it.
+  alert:
+    needs: [filter-books]
+    if: always()
+    permissions:
+      issues: write
+    uses: toddaerickson/workflows/.github/workflows/failure-alert.yml@v1
+    with:
+      outcome: ${{ needs.filter-books.result }}
+      label: weekly-books-failure
+      title: Weekly new-release book filter is failing
+      what_failed: the weekly book shortlist may not have been built or sent
