@@ -38,3 +38,16 @@ jobs:
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           RESEND_FROM: ${{ secrets.RESEND_FROM }}
         run: python digest.py
+
+  # Opens an issue when a scheduled run fails; the next success closes it.
+  alert:
+    needs: [send-digest]
+    if: always()
+    permissions:
+      issues: write
+    uses: toddaerickson/workflows/.github/workflows/failure-alert.yml@v1
+    with:
+      outcome: ${{ needs.send-digest.result }}
+      label: monthly-digest-failure
+      title: Monthly book digest is failing
+      what_failed: the monthly book digest was not sent
